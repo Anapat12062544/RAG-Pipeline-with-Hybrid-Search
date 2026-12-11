@@ -150,7 +150,7 @@ requirements.txt
 ### Deployment & branches
 
 - Deploy = the Docker image. Pass secrets via `--env-file` or your platform's secret store; never bake them into the image.
-- Branch model: `main` = production, `uat` = UAT, `feature/<name>` branched from `uat`. Flow: `feature/*` → PR into `uat` → test → PR `uat` → `main`. Never PR a feature straight into `main`.
+- Branch model: push directly to `main`.
 - Commits follow Conventional Commits (`feat(scope): ...`). After cloning, run `git config core.hooksPath hooks` so the credential scan runs before each commit.
 
 ### Known limits
@@ -216,7 +216,7 @@ docker run --env-file .env -p 8000:8000 rag-hybrid
 ### Deploy และ Branch
 
 - Deploy ด้วย Docker image ส่ง secret ผ่าน `--env-file` หรือ secret store ของแพลตฟอร์ม ห้ามฝัง key ไว้ใน image
-- Branch: `main` = production, `uat` = UAT, `feature/<name>` แตกจาก `uat` → PR เข้า `uat` → ทดสอบ → PR `uat` → `main` (ห้าม PR feature เข้า `main` ตรง)
+- Branch: push ตรงเข้า `main`
 - Commit ใช้รูปแบบ Conventional Commits หลัง clone ให้รัน `git config core.hooksPath hooks` เพื่อเปิดการสแกน credential ก่อน commit
 
 ### ข้อจำกัด
