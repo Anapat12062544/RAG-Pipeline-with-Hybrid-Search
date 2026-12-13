@@ -180,6 +180,19 @@ def ingest(doc_id: str, text: str, source: str) -> int:
     return len(chunks)
 
 
+def delete_document(doc_id: str) -> int:
+    # Same ids ingest writes and drops on replace: "{vid}#{n}". Unknown id -> 0.
+    vid = _vid(doc_id)
+    idx = index()
+    removed = 0
+    for page in idx.list(prefix=f"{vid}#"):
+        ids = [v.id for v in page]
+        if ids:
+            idx.delete(ids=ids)
+            removed += len(ids)
+    return removed
+
+
 # ---------- hybrid retrieval + rerank ----------
 
 def retrieve(question: str, top_k: int = 5, alpha: float = 0.5, candidates: int = 25) -> list[dict]:

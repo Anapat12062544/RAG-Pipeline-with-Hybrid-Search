@@ -90,6 +90,7 @@ All endpoints except `/health` require the `X-API-Key` header when `API_KEY` is 
 | GET | `/health` | none | Liveness check |
 | POST | `/ingest` | `{"documents":[{"id","text","source?"}]}` | Add or replace documents (same `id` replaces old chunks) |
 | POST | `/ingest/file` | multipart `file` (UTF-8 .txt/.md, ≤ 10 MB) | Upload a file; its filename is the id |
+| DELETE | `/documents/{id}` | none | Remove a document and all of its chunks (404 if the id is unknown) |
 | POST | `/query` | `{"question","top_k?":5,"alpha?":0.5}` | Ask a question |
 
 ```bash
@@ -117,7 +118,7 @@ Example response:
 |---|---|---|
 | `OPENAI_API_KEY` | required | |
 | `PINECONE_API_KEY` | required | |
-| `API_KEY` | unset | When set, protects `/ingest*` and `/query` |
+| `API_KEY` | unset | When set, protects `/ingest*`, `/documents/{id}`, and `/query` |
 | `PINECONE_INDEX` | `rag-hybrid` | |
 | `PINECONE_CLOUD` / `PINECONE_REGION` | `aws` / `us-east-1` | |
 | `EMBED_MODEL` / `EMBED_DIM` | `text-embedding-3-small` / `1536` | `text-embedding-3-large` / `3072` is stronger for Thai (requires a new index) |
@@ -129,10 +130,10 @@ Example response:
 ### Tests
 
 ```bash
-docker run --rm rag-hybrid python test_rag.py
+PYTHONPATH=app pytest app/
 ```
 
-The tests cover English and Thai chunking (limits respected, no broken characters), the bilingual tokenizer, ASCII-safe ids for Thai filenames, and citation verification: real, fabricated, missing, out-of-range, trivial, Thai, and mixed Thai-English.
+No API keys needed. The tests cover English and Thai chunking (limits respected, no broken characters), the bilingual tokenizer, ASCII-safe ids for Thai filenames, citation verification (real, fabricated, missing, out-of-range, trivial, Thai, and mixed Thai-English), and deleting one document's chunks from the index.
 
 ### Project layout
 
@@ -140,6 +141,7 @@ The tests cover English and Thai chunking (limits respected, no broken character
 app/
   main.py       FastAPI routes, auth, input validation
   rag.py        chunking, tokenizer, ingest, hybrid retrieval, rerank, generation, verification
+  test_main.py  HTTP tests (no API keys needed)
   test_rag.py   offline tests (no API keys needed)
 hooks/pre-commit  credential scanner (enable: git config core.hooksPath hooks)
 Dockerfile
@@ -209,6 +211,7 @@ docker run --env-file .env -p 8000:8000 rag-hybrid
 | GET | `/health` | ตรวจสถานะ |
 | POST | `/ingest` | เพิ่ม/แทนที่เอกสาร (ใช้ `id` เดิม = แทนที่ของเก่า) |
 | POST | `/ingest/file` | อัปโหลดไฟล์ .txt/.md (UTF-8, ≤ 10 MB) ชื่อไฟล์ภาษาไทยได้ |
+| DELETE | `/documents/{id}` | ลบเอกสารและทุก chunk ของเอกสารนั้น (ไม่พบ id = 404) |
 | POST | `/query` | ถามคำถาม `{"question", "top_k", "alpha"}` |
 
 ถ้าตั้ง `API_KEY` ไว้ ต้องส่ง header `X-API-Key` ทุก endpoint ยกเว้น `/health`

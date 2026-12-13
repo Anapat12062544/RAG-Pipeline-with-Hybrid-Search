@@ -1,5 +1,8 @@
-"""Offline checks for chunking + citation verification. Run: python test_rag.py (or pytest)."""
-from rag import BilingualTokenizer, _norm, _vid, chunk_text, n_tokens, verify_citations
+"""Offline checks for chunking, citation verification, and document deletion.
+
+Run: PYTHONPATH=app pytest app/
+"""
+from rag import BilingualTokenizer, _norm, _vid, chunk_text, delete_document, n_tokens, verify_citations
 
 
 def test_chunking():
@@ -71,6 +74,50 @@ def test_thai_citations():
     mixed = verify_citations("ใช้ dotproduct [1]", [{"source_id": 1, "quote": "dotproduct metric"}],
                              ["Use the dotproduct metric."])
     assert mixed["verified"]
+
+
+class _Vec:
+    def __init__(self, id):
+        self.id = id
+
+
+class StubIndex:
+    """Pinecone stand-in: list pages are iterable items with .id, like ListResponse."""
+
+    def __init__(self, ids):
+        self.ids = list(ids)
+
+    def list(self, *, prefix=None, **_k):
+        matched = [i for i in self.ids if prefix is None or i.startswith(prefix)]
+        for i in matched:  # one id per page, so delete must walk every page
+            yield [_Vec(i)]
+
+    def delete(self, *, ids, **_k):
+        drop = set(ids)
+        self.ids = [i for i in self.ids if i not in drop]
+
+
+def test_delete_document_removes_only_that_document(monkeypatch):
+    thai, other = "คู่มือ.md", "other.md"
+    stub = StubIndex([
+        f"{_vid('notes')}#0",
+        f"{_vid('notes')}#1",
+        f"{_vid('notes-extra')}#0",  # shares a string prefix with "notes"; must survive
+        f"{_vid(thai)}#0",
+        f"{_vid(thai)}#1",
+        f"{_vid(other)}#0",
+    ])
+    monkeypatch.setattr("rag.index", lambda: stub)
+
+    assert delete_document("notes") == 2
+    assert f"{_vid('notes-extra')}#0" in stub.ids
+    assert not any(i.startswith(f"{_vid('notes')}#") for i in stub.ids)
+
+    assert delete_document(thai) == 2
+    assert stub.ids == [f"{_vid('notes-extra')}#0", f"{_vid(other)}#0"]
+
+    assert delete_document("missing") == 0
+    assert stub.ids == [f"{_vid('notes-extra')}#0", f"{_vid(other)}#0"]
 
 
 if __name__ == "__main__":

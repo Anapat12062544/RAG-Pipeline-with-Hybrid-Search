@@ -61,3 +61,11 @@ def ingest_file(file: UploadFile):
 @app.post("/query", dependencies=auth)
 def query(req: QueryReq):
     return rag.answer(req.question, req.top_k, req.alpha)
+
+
+@app.delete("/documents/{doc_id}", dependencies=auth)
+def delete_document(doc_id: str):
+    n = rag.delete_document(doc_id)
+    if n == 0:
+        raise HTTPException(404, "document not found")
+    return {"id": doc_id, "deleted_chunks": n}
