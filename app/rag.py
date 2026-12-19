@@ -91,18 +91,41 @@ def chunk_text(text: str, max_tokens: int = CHUNK_TOKENS, overlap: int = CHUNK_O
 
 # ---------- clients (lazy so tests/imports need no keys) ----------
 
+def using_memory_backend() -> bool:
+    return os.getenv("RAG_BACKEND") == "memory"
+
+
+def reset_clients() -> None:
+    """Drop cached provider clients. Tests use this when switching RAG_BACKEND."""
+    openai_client.cache_clear()
+    pinecone_client.cache_clear()
+    index.cache_clear()
+    bm25.cache_clear()
+    from memory_backend import reset_store
+    reset_store()
+
+
 @cache
 def openai_client() -> OpenAI:
+    if using_memory_backend():
+        from memory_backend import FakeOpenAI
+        return FakeOpenAI()  # type: ignore[return-value]
     return OpenAI()
 
 
 @cache
 def pinecone_client() -> Pinecone:
+    if using_memory_backend():
+        from memory_backend import FakePinecone
+        return FakePinecone()  # type: ignore[return-value]
     return Pinecone()
 
 
 @cache
 def index():
+    if using_memory_backend():
+        from memory_backend import memory_index
+        return memory_index()
     pc = pinecone_client()
     if not pc.has_index(INDEX_NAME):
         # dotproduct is required for sparse-dense (hybrid) vectors
@@ -138,6 +161,9 @@ class BilingualTokenizer:
 
 @cache
 def bm25() -> BM25Encoder:
+    if using_memory_backend():
+        from memory_backend import LocalBM25
+        return LocalBM25()  # type: ignore[return-value]
     # ponytail: MS MARCO-fitted IDF (baked into image). Unseen tokens (all Thai) get the same
     # high IDF, so Thai terms aren't weighted by rarity; the reranker compensates. For better
     # keyword weighting fit on your corpus: enc.fit(texts).dump(path), set BM25_PARAMS, re-ingest.

@@ -2,7 +2,22 @@
 
 Run: PYTHONPATH=app pytest app/
 """
-from rag import BilingualTokenizer, _norm, _vid, chunk_text, delete_document, n_tokens, verify_citations
+import pytest
+
+from rag import (
+    BilingualTokenizer,
+    _norm,
+    _vid,
+    answer,
+    chunk_text,
+    delete_document,
+    ingest,
+    n_tokens,
+    reset_clients,
+    retrieve,
+    using_memory_backend,
+    verify_citations,
+)
 
 
 def test_chunking():
@@ -118,6 +133,63 @@ def test_delete_document_removes_only_that_document(monkeypatch):
 
     assert delete_document("missing") == 0
     assert stub.ids == [f"{_vid('notes-extra')}#0", f"{_vid(other)}#0"]
+
+
+@pytest.fixture
+def memory_backend(monkeypatch):
+    monkeypatch.setenv("RAG_BACKEND", "memory")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("PINECONE_API_KEY", raising=False)
+    reset_clients()
+    yield
+    reset_clients()
+
+
+def test_default_backend_unset(monkeypatch):
+    monkeypatch.delenv("RAG_BACKEND", raising=False)
+    assert using_memory_backend() is False
+
+
+def test_memory_backend_ingest_retrieve_answer_and_delete(memory_backend):
+    docs = {
+        "refund.md": "Customers may request a refund within 30 days of receiving the product.",
+        "hours.md": "The support desk is open on weekdays from 9am to 5pm.",
+        "shipping.md": "Standard shipping takes five business days inside the country.",
+    }
+    for doc_id, text in docs.items():
+        assert ingest(doc_id, text, doc_id) >= 1
+
+    hits = retrieve("How many days do I have to request a refund?", top_k=2)
+    assert hits
+    assert any("refund within 30 days" in h["text"] for h in hits)
+
+    result = answer("How many days do I have to request a refund?")
+    assert result["sources"]
+    assert result["citations"]
+    assert result["citations"][0]["source_id"] == 1
+    quote = result["citations"][0]["quote"]
+    assert quote in result["sources"][0]["text"]
+    checked = verify_citations(result["answer"], [
+        {"source_id": c["source_id"], "quote": c["quote"]} for c in result["citations"]
+    ], [s["text"] for s in result["sources"]])
+    assert checked["verified"] is True
+    assert result["verified"] is True
+    assert result["unsupported_markers"] == []
+
+    assert delete_document("refund.md") >= 1
+    leftover = retrieve("How many days do I have to request a refund?", top_k=5)
+    assert all(h["doc_id"] != "refund.md" for h in leftover)
+    assert delete_document("refund.md") == 0
+    assert delete_document("hours.md") >= 1
+    assert delete_document("shipping.md") >= 1
+
+
+def test_memory_backend_thai_answer_citations(memory_backend):
+    ingest("คู่มือ.md", "บริษัทมีนโยบายการคืนสินค้าภายใน 30 วัน นับจากวันที่ได้รับสินค้า", "คู่มือ.md")
+    result = answer("คืนสินค้าได้กี่วัน?")
+    assert result["verified"] is True
+    assert result["citations"][0]["quote"] in result["sources"][0]["text"]
+    assert delete_document("คู่มือ.md") >= 1
 
 
 if __name__ == "__main__":
