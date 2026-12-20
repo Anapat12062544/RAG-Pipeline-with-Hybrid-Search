@@ -133,16 +133,30 @@ Example response:
 PYTHONPATH=app pytest app/
 ```
 
-No API keys needed. The tests cover English and Thai chunking (limits respected, no broken characters), the bilingual tokenizer, ASCII-safe ids for Thai filenames, citation verification (real, fabricated, missing, out-of-range, trivial, Thai, and mixed Thai-English), and deleting one document's chunks from the index.
+No API keys needed. The tests cover English and Thai chunking (limits respected, no broken characters), the bilingual tokenizer, ASCII-safe ids for Thai filenames, citation verification (real, fabricated, missing, out-of-range, trivial, Thai, and mixed Thai-English), deleting one document's chunks from the index, and the offline Moby-Dick PDF builder.
+
+### Moby-Dick example corpus
+
+Project Gutenberg ebook #2701 (*Moby-Dick*, public domain) is the example corpus for later page citations. `scripts/build_moby_dick.py` builds a paginated PDF with fixed layout so page numbers stay reproducible:
+
+```bash
+python scripts/build_moby_dick.py
+python scripts/build_moby_dick.py --input tests/fixtures/moby_dick/pg2701_excerpt.txt
+```
+
+The first command downloads the UTF-8 Gutenberg text; `--input` reads a local copy and needs no network. The script strips the Gutenberg header, footer, and license, starts at ETYMOLOGY, prints a 1-based page number on each page, and writes `out/moby_dick.pdf` plus `out/moby_dick_pages.json` (per-page text and chapter starts). Those outputs are generated, not committed.
 
 ### Project layout
 
 ```
 app/
-  main.py       FastAPI routes, auth, input validation
-  rag.py        chunking, tokenizer, ingest, hybrid retrieval, rerank, generation, verification
-  test_main.py  HTTP tests (no API keys needed)
-  test_rag.py   offline tests (no API keys needed)
+  main.py            FastAPI routes, auth, input validation
+  rag.py             chunking, tokenizer, ingest, hybrid retrieval, rerank, generation, verification
+  test_main.py       HTTP tests (no API keys needed)
+  test_rag.py        offline tests (no API keys needed)
+  test_moby_dick.py  offline Moby-Dick PDF builder tests
+scripts/build_moby_dick.py  paginated Moby-Dick PDF + page/chapter map
+tests/fixtures/moby_dick/   small public-domain Gutenberg excerpt for offline tests
 hooks/pre-commit  credential scanner (enable: git config core.hooksPath hooks)
 Dockerfile
 requirements.txt
