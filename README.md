@@ -89,7 +89,7 @@ All endpoints except `/health` require the `X-API-Key` header when `API_KEY` is 
 |---|---|---|---|
 | GET | `/health` | none | Liveness check |
 | POST | `/ingest` | `{"documents":[{"id","text","source?"}]}` | Add or replace documents (same `id` replaces old chunks) |
-| POST | `/ingest/file` | multipart `file` (UTF-8 .txt/.md, ≤ 10 MB) | Upload a file; its filename is the id |
+| POST | `/ingest/file` | multipart `file` (UTF-8 .txt/.md or PDF, ≤ 10 MB); optional `page_map` JSON | Upload a file; its filename is the id |
 | DELETE | `/documents/{id}` | none | Remove a document and all of its chunks (404 if the id is unknown) |
 | POST | `/query` | `{"question","top_k?":5,"alpha?":0.5}` | Ask a question |
 
@@ -133,7 +133,7 @@ Example response:
 PYTHONPATH=app pytest app/
 ```
 
-No API keys needed. The tests cover English and Thai chunking (limits respected, no broken characters), the bilingual tokenizer, ASCII-safe ids for Thai filenames, citation verification (real, fabricated, missing, out-of-range, trivial, Thai, and mixed Thai-English), deleting one document's chunks from the index, and the offline Moby-Dick PDF builder.
+No API keys needed. The tests cover English and Thai chunking (limits respected, no broken characters), the bilingual tokenizer, ASCII-safe ids for Thai filenames, citation verification (real, fabricated, missing, out-of-range, trivial, Thai, and mixed Thai-English), deleting one document's chunks from the index, the offline Moby-Dick PDF builder, and PDF ingest with page and chapter metadata.
 
 ### Moby-Dick example corpus
 
@@ -155,6 +155,7 @@ app/
   test_main.py       HTTP tests (no API keys needed)
   test_rag.py        offline tests (no API keys needed)
   test_moby_dick.py  offline Moby-Dick PDF builder tests
+  test_pdf.py        offline PDF ingest, page and chapter metadata tests
 scripts/build_moby_dick.py  paginated Moby-Dick PDF + page/chapter map
 tests/fixtures/moby_dick/   small public-domain Gutenberg excerpt for offline tests
 hooks/pre-commit  credential scanner (enable: git config core.hooksPath hooks)
@@ -172,7 +173,7 @@ requirements.txt
 ### Known limits
 
 - **BM25 weighting for Thai:** the built-in BM25 statistics (IDF) come from an English dataset (MS MARCO). Every Thai word looks equally rare, so Thai keyword matching works but isn't weighted by how rare a term is. The reranker corrects the final order. For better weighting, fit BM25 on your own corpus and set `BM25_PARAMS`, then re-ingest.
-- Only UTF-8 text/markdown uploads; no PDF or DOCX parsing.
+- PDF uploads are supported: text is extracted per page and stored with `page_start` / `page_end`. Chapter is stored when a sidecar page-map JSON is supplied. Scanned PDFs are not OCR'd, and DOCX is not supported. Query answers do not yet return page citations.
 - Ingest runs inside the request, so large files are slow. Move it to a background queue if that becomes a problem.
 - Changing the tokenizer or BM25 params requires re-ingesting, because the sparse term hashes change.
 
@@ -224,7 +225,7 @@ docker run --env-file .env -p 8000:8000 rag-hybrid
 |---|---|---|
 | GET | `/health` | ตรวจสถานะ |
 | POST | `/ingest` | เพิ่ม/แทนที่เอกสาร (ใช้ `id` เดิม = แทนที่ของเก่า) |
-| POST | `/ingest/file` | อัปโหลดไฟล์ .txt/.md (UTF-8, ≤ 10 MB) ชื่อไฟล์ภาษาไทยได้ |
+| POST | `/ingest/file` | อัปโหลดไฟล์ .txt/.md (UTF-8) หรือ PDF (≤ 10 MB) ชื่อไฟล์ภาษาไทยได้ |
 | DELETE | `/documents/{id}` | ลบเอกสารและทุก chunk ของเอกสารนั้น (ไม่พบ id = 404) |
 | POST | `/query` | ถามคำถาม `{"question", "top_k", "alpha"}` |
 
@@ -239,6 +240,6 @@ docker run --env-file .env -p 8000:8000 rag-hybrid
 ### ข้อจำกัด
 
 - **น้ำหนัก BM25 ของคำไทย:** ค่าสถิติ BM25 (IDF) ที่ติดมากับระบบมาจากชุดข้อมูลภาษาอังกฤษ (MS MARCO) คำไทยทุกคำจึงดูหายากเท่ากัน ค้นคีย์เวิร์ดไทยได้แต่ยังไม่ถ่วงน้ำหนักตามความหายากของคำ ส่วน reranker จะช่วยจัดอันดับสุดท้ายให้ถูกต้อง หากต้องการแม่นขึ้น ให้ fit BM25 กับเอกสารของคุณเอง ตั้งค่า `BM25_PARAMS` แล้ว ingest ใหม่
-- รองรับเฉพาะไฟล์ข้อความ UTF-8 / markdown ยังไม่รองรับ PDF หรือ DOCX
+- รองรับไฟล์ PDF โดยดึงข้อความทีละหน้าและเก็บ `page_start` / `page_end` หากมีไฟล์แผนที่หน้าแบบ JSON จากขั้นตอนก่อนหน้า จะเก็บ chapter ด้วย ยังไม่ทำ OCR สำหรับ PDF ที่เป็นภาพสแกน และยังไม่รองรับ DOCX คำตอบจาก `/query` ยังไม่ส่งเลขหน้า
 - การ ingest ทำในคำขอเดียวกัน ไฟล์ใหญ่จะช้า ถ้าเป็นปัญหาควรย้ายไปทำใน background queue
 - เปลี่ยน tokenizer หรือค่า BM25 แล้ว ต้อง ingest เอกสารใหม่ทั้งหมด

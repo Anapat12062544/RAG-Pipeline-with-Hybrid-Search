@@ -54,7 +54,7 @@ def offline(monkeypatch):
     monkeypatch.delenv("PINECONE_API_KEY", raising=False)
     calls = {"ingest": [], "answer": [], "delete": []}
 
-    def ingest(doc_id, text, source):
+    def ingest(doc_id, text, source, **_k):
         calls["ingest"].append((doc_id, text, source))
         return len(calls["ingest"])
 

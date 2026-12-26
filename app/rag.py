@@ -4,6 +4,7 @@ import json
 import os
 import re
 from functools import cache
+from io import BytesIO
 from urllib.parse import quote
 
 import tiktoken
@@ -11,6 +12,7 @@ from openai import OpenAI
 from pinecone import Pinecone, ServerlessSpec
 from pinecone_text.sparse import BM25Encoder
 from pinecone_text.sparse.bm25_tokenizer import BM25Tokenizer
+from pypdf import PdfReader
 from pythainlp.corpus import thai_stopwords
 from pythainlp.tokenize import word_tokenize as thai_words
 
@@ -86,6 +88,163 @@ def chunk_text(text: str, max_tokens: int = CHUNK_TOKENS, overlap: int = CHUNK_O
         cur_tok += t
     if cur:
         chunks.append("\n\n".join(cur))
+    return chunks
+
+
+def is_pdf(data: bytes) -> bool:
+    return data.lstrip().startswith(b"%PDF")
+
+
+def load_pdf_pages(data: bytes) -> list[dict]:
+    """Extract text per page. Page numbers are 1-based."""
+    reader = PdfReader(BytesIO(data))
+    return [{"page": i, "text": page.extract_text() or ""} for i, page in enumerate(reader.pages, start=1)]
+
+
+def _page_map_index(page_map: dict | None) -> tuple[dict[int, str], list[str]]:
+    """Read #5 sidecar JSON: per-page chapter plus the chapter title list."""
+    if not page_map:
+        return {}, []
+    by_page: dict[int, str] = {}
+    titles: list[str] = []
+    for chapter in page_map.get("chapters") or []:
+        title = chapter.get("title")
+        if title and str(title) not in titles:
+            titles.append(str(title))
+    for page in page_map.get("pages") or []:
+        number = page.get("page")
+        if number is None:
+            continue
+        chapter = page.get("chapter")
+        if chapter:
+            by_page[int(number)] = str(chapter)
+        for title in page.get("chapters") or []:
+            if title and str(title) not in titles:
+                titles.append(str(title))
+    if not by_page:
+        starts = sorted(
+            (
+                (int(chapter["start_page"]), str(chapter["title"]))
+                for chapter in (page_map.get("chapters") or [])
+                if chapter.get("title") and chapter.get("start_page")
+            ),
+            key=lambda item: item[0],
+        )
+        if starts:
+            last_page = max((int(p["page"]) for p in (page_map.get("pages") or []) if p.get("page")), default=starts[-1][0])
+            for page_no in range(1, last_page + 1):
+                current = None
+                for start, title in starts:
+                    if start <= page_no:
+                        current = title
+                if current:
+                    by_page[page_no] = current
+    return by_page, titles
+
+
+def _collapse_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _heading_spans(page_text: str, titles: list[str]) -> list[tuple[int, int, str]]:
+    """Find chapter titles in page text after collapsing whitespace.
+
+    The structure-aware splitter breaks on '.', so a heading such as
+    'CHAPTER 1. Loomings.' may land in two units; matching the original
+    page text keeps the chapter switch on the right side of that split.
+    """
+    collapsed = _collapse_ws(page_text)
+    spans: list[tuple[int, int, str]] = []
+    for title in titles:
+        needle = _collapse_ws(title)
+        if not needle:
+            continue
+        start = 0
+        while True:
+            pos = collapsed.find(needle, start)
+            if pos < 0:
+                # PDF extract can change case on short titles such as Epilogue
+                pos = collapsed.lower().find(needle.lower(), start)
+                if pos < 0:
+                    break
+            spans.append((pos, pos + len(needle), title))
+            start = pos + 1
+    spans.sort(key=lambda item: (item[0], -(item[1] - item[0])))
+    kept: list[tuple[int, int, str]] = []
+    for span in spans:
+        if any(span[0] >= other[0] and span[1] <= other[1] and span[2] != other[2] for other in spans):
+            continue
+        kept.append(span)
+    return kept
+
+
+def chunk_pages(
+    pages: list[dict],
+    max_tokens: int = CHUNK_TOKENS,
+    overlap: int = CHUNK_OVERLAP,
+    page_map: dict | None = None,
+) -> list[dict]:
+    """Chunk page texts with the same packer as chunk_text, tracking page ranges.
+
+    Units keep the page they came from, so a chunk that crosses a page boundary
+    records both page_start and page_end. Chapter is set only when page_map is given.
+    """
+    by_page, titles = _page_map_index(page_map)
+    tagged: list[tuple[str, int, str | None]] = []
+    current_chapter: str | None = None
+    for page in pages:
+        page_no = int(page["page"])
+        if page_no in by_page:
+            current_chapter = by_page[page_no]
+        page_text = page.get("text") or ""
+        collapsed_page = _collapse_ws(page_text)
+        spans = _heading_spans(page_text, titles) if page_map else []
+        cursor = 0
+        for unit in _units(page_text, max_tokens):
+            needle = _collapse_ws(unit)
+            pos = collapsed_page.find(needle, cursor) if needle else -1
+            if pos < 0:
+                pos = cursor
+            unit_end = pos + len(needle)
+            for start, end, title in spans:
+                if start < unit_end and end > pos:
+                    current_chapter = title
+            tagged.append((unit, page_no, current_chapter if page_map else None))
+            if needle:
+                cursor = unit_end
+
+    chunks: list[dict] = []
+    cur: list[tuple[str, int, str | None]] = []
+    cur_tok = 0
+
+    def emit(units: list[tuple[str, int, str | None]]) -> dict:
+        pages_in = [page for _, page, _ in units]
+        rec = {
+            "text": "\n\n".join(unit for unit, _, _ in units),
+            "page_start": min(pages_in),
+            "page_end": max(pages_in),
+        }
+        chapter = next((ch for _, _, ch in units if ch), None)
+        if chapter:
+            rec["chapter"] = chapter
+        return rec
+
+    for unit, page_no, chapter in tagged:
+        t = n_tokens(unit) + 1  # +1 for the "\n\n" joiner
+        if cur and cur_tok + t > max_tokens:
+            chunks.append(emit(cur))
+            tail, tail_tok = [], 0
+            for item in reversed(cur):
+                xt = n_tokens(item[0]) + 1
+                if tail_tok + xt > overlap:
+                    break
+                tail.insert(0, item)
+                tail_tok += xt
+            cur, cur_tok = (tail, tail_tok) if tail_tok + t <= max_tokens else ([], 0)
+        cur.append((unit, page_no, chapter))
+        cur_tok += t
+    if cur:
+        chunks.append(emit(cur))
     return chunks
 
 
@@ -186,24 +345,44 @@ def _vid(doc_id: str) -> str:
     return q if len(q) <= 480 else hashlib.sha1(doc_id.encode()).hexdigest()
 
 
-def ingest(doc_id: str, text: str, source: str) -> int:
-    chunks, vid = chunk_text(text), _vid(doc_id)
+def _vector_metadata(doc_id: str, source: str, chunk_no: int, rec: dict) -> dict:
+    # Pinecone metadata cannot contain None; omit optional page/chapter fields.
+    meta = {"doc_id": doc_id, "source": source, "chunk": chunk_no, "text": rec["text"]}
+    if rec.get("page_start") is not None:
+        meta["page_start"] = rec["page_start"]
+        meta["page_end"] = rec["page_end"]
+    if rec.get("chapter"):
+        meta["chapter"] = rec["chapter"]
+    return meta
+
+
+def ingest(
+    doc_id: str,
+    text: str,
+    source: str,
+    *,
+    pages: list[dict] | None = None,
+    page_map: dict | None = None,
+) -> int:
+    records = chunk_pages(pages, page_map=page_map) if pages is not None else [{"text": c} for c in chunk_text(text)]
+    vid = _vid(doc_id)
     idx = index()
-    for start in range(0, len(chunks), BATCH):
-        batch = chunks[start:start + BATCH]
-        dense, sparse = embed(batch), bm25().encode_documents(batch)
+    for start in range(0, len(records), BATCH):
+        batch = records[start:start + BATCH]
+        texts = [rec["text"] for rec in batch]
+        dense, sparse = embed(texts), bm25().encode_documents(texts)
         idx.upsert(vectors=[
             {"id": f"{vid}#{start + i}", "values": d, "sparse_values": s,
-             "metadata": {"doc_id": doc_id, "source": source, "chunk": start + i, "text": c}}
-            for i, (c, d, s) in enumerate(zip(batch, dense, sparse))
+             "metadata": _vector_metadata(doc_id, source, start + i, rec)}
+            for i, (rec, d, s) in enumerate(zip(batch, dense, sparse))
         ], show_progress=False)
     # upsert first, then drop chunks left over from a longer previous version
-    keep = {f"{vid}#{i}" for i in range(len(chunks))}
+    keep = {f"{vid}#{i}" for i in range(len(records))}
     for page in idx.list(prefix=f"{vid}#"):
         stale = [v.id for v in page if v.id not in keep]
         if stale:
             idx.delete(ids=stale)
-    return len(chunks)
+    return len(records)
 
 
 def delete_document(doc_id: str) -> int:
