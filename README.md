@@ -105,10 +105,10 @@ Example response:
 ```json
 {
   "answer": "สามารถคืนสินค้าได้ภายใน 30 วันนับจากวันที่ได้รับสินค้า [1]",
-  "citations": [{"source_id": 1, "quote": "คืนสินค้าภายใน 30 วัน นับจากวันที่ได้รับสินค้า", "verified": true}],
+  "citations": [{"source_id": 1, "document": "คู่มือพนักงาน.md", "page_start": null, "page_end": null, "chapter": null, "quote": "คืนสินค้าภายใน 30 วัน นับจากวันที่ได้รับสินค้า", "score": 0.91, "verified": true}],
   "unsupported_markers": [],
   "verified": true,
-  "sources": [{"n": 1, "id": "...", "source": "คู่มือพนักงาน.md", "score": 0.91, "text": "..."}]
+  "sources": [{"n": 1, "id": "...", "source": "คู่มือพนักงาน.md", "score": 0.91, "text": "...", "page_start": null, "page_end": null, "chapter": null}]
 }
 ```
 
@@ -133,7 +133,7 @@ Example response:
 PYTHONPATH=app pytest app/
 ```
 
-No API keys needed. The tests cover English and Thai chunking (limits respected, no broken characters), the bilingual tokenizer, ASCII-safe ids for Thai filenames, citation verification (real, fabricated, missing, out-of-range, trivial, Thai, and mixed Thai-English), deleting one document's chunks from the index, the offline Moby-Dick PDF builder, and PDF ingest with page and chapter metadata.
+No API keys needed. The tests cover English and Thai chunking (limits respected, no broken characters), the bilingual tokenizer, ASCII-safe ids for Thai filenames, citation verification (real, fabricated, missing, out-of-range, trivial, Thai, and mixed Thai-English), deleting one document's chunks from the index, the offline Moby-Dick PDF builder, PDF ingest with page and chapter metadata, and `/query` citations that carry page, chapter, quote, and score from stored chunk metadata.
 
 ### Moby-Dick example corpus
 
@@ -156,6 +156,7 @@ app/
   test_rag.py        offline tests (no API keys needed)
   test_moby_dick.py  offline Moby-Dick PDF builder tests
   test_pdf.py        offline PDF ingest, page and chapter metadata tests
+  test_query_citations.py  offline /query citation page, chapter, quote, and score tests
 scripts/build_moby_dick.py  paginated Moby-Dick PDF + page/chapter map
 tests/fixtures/moby_dick/   small public-domain Gutenberg excerpt for offline tests
 hooks/pre-commit  credential scanner (enable: git config core.hooksPath hooks)
@@ -173,7 +174,7 @@ requirements.txt
 ### Known limits
 
 - **BM25 weighting for Thai:** the built-in BM25 statistics (IDF) come from an English dataset (MS MARCO). Every Thai word looks equally rare, so Thai keyword matching works but isn't weighted by how rare a term is. The reranker corrects the final order. For better weighting, fit BM25 on your own corpus and set `BM25_PARAMS`, then re-ingest.
-- PDF uploads are supported: text is extracted per page and stored with `page_start` / `page_end`. Chapter is stored when a sidecar page-map JSON is supplied. Scanned PDFs are not OCR'd, and DOCX is not supported. Query answers do not yet return page citations.
+- PDF uploads are supported: text is extracted per page and stored with `page_start` / `page_end`. Chapter is stored when a sidecar page-map JSON is supplied. `/query` citations and sources include those page and chapter fields from stored metadata (`null` for plain-text documents). Scanned PDFs are not OCR'd, and DOCX is not supported.
 - Ingest runs inside the request, so large files are slow. Move it to a background queue if that becomes a problem.
 - Changing the tokenizer or BM25 params requires re-ingesting, because the sparse term hashes change.
 
@@ -240,6 +241,6 @@ docker run --env-file .env -p 8000:8000 rag-hybrid
 ### ข้อจำกัด
 
 - **น้ำหนัก BM25 ของคำไทย:** ค่าสถิติ BM25 (IDF) ที่ติดมากับระบบมาจากชุดข้อมูลภาษาอังกฤษ (MS MARCO) คำไทยทุกคำจึงดูหายากเท่ากัน ค้นคีย์เวิร์ดไทยได้แต่ยังไม่ถ่วงน้ำหนักตามความหายากของคำ ส่วน reranker จะช่วยจัดอันดับสุดท้ายให้ถูกต้อง หากต้องการแม่นขึ้น ให้ fit BM25 กับเอกสารของคุณเอง ตั้งค่า `BM25_PARAMS` แล้ว ingest ใหม่
-- รองรับไฟล์ PDF โดยดึงข้อความทีละหน้าและเก็บ `page_start` / `page_end` หากมีไฟล์แผนที่หน้าแบบ JSON จากขั้นตอนก่อนหน้า จะเก็บ chapter ด้วย ยังไม่ทำ OCR สำหรับ PDF ที่เป็นภาพสแกน และยังไม่รองรับ DOCX คำตอบจาก `/query` ยังไม่ส่งเลขหน้า
+- รองรับไฟล์ PDF โดยดึงข้อความทีละหน้าและเก็บ `page_start` / `page_end` หากมีไฟล์แผนที่หน้าแบบ JSON จากขั้นตอนก่อนหน้า จะเก็บ chapter ด้วย คำตอบจาก `/query` ส่งเลขหน้าและ chapter จาก metadata ที่เก็บไว้ (เป็น `null` สำหรับเอกสารข้อความล้วน) ยังไม่ทำ OCR สำหรับ PDF ที่เป็นภาพสแกน และยังไม่รองรับ DOCX
 - การ ingest ทำในคำขอเดียวกัน ไฟล์ใหญ่จะช้า ถ้าเป็นปัญหาควรย้ายไปทำใน background queue
 - เปลี่ยน tokenizer หรือค่า BM25 แล้ว ต้อง ingest เอกสารใหม่ทั้งหมด

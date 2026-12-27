@@ -468,12 +468,52 @@ def verify_citations(answer: str, citations: list[dict], texts: list[str]) -> di
     }
 
 
+def _page_fields(hit: dict | None) -> dict:
+    """Page/chapter from stored chunk metadata. Missing values stay None (JSON null)."""
+    if not hit:
+        return {"page_start": None, "page_end": None, "chapter": None}
+    return {
+        "page_start": hit.get("page_start"),
+        "page_end": hit.get("page_end"),
+        "chapter": hit.get("chapter"),
+    }
+
+
+def _source_header(n: int, hit: dict) -> str:
+    """Numbered source line shown to the LLM, including page and chapter when stored."""
+    parts = [f"source: {hit['source']}"]
+    start, end = hit.get("page_start"), hit.get("page_end")
+    if start is not None:
+        if end is not None and end != start:
+            parts.append(f"p. {start}-{end}")
+        else:
+            parts.append(f"p. {start}")
+    chapter = hit.get("chapter")
+    if chapter:
+        parts.append(str(chapter))
+    return f"[{n}] ({', '.join(parts)})"
+
+
+def _enrich_citation(citation: dict, hits: list[dict]) -> dict:
+    """Attach document/page/chapter/score from the cited chunk. Model values are ignored."""
+    n = citation["source_id"]
+    hit = hits[n - 1] if isinstance(n, int) and 1 <= n <= len(hits) else None
+    return {
+        "source_id": n,
+        "document": hit["source"] if hit else None,
+        **_page_fields(hit),
+        "quote": citation["quote"],
+        "score": hit["score"] if hit else None,
+        "verified": citation["verified"],
+    }
+
+
 def answer(question: str, top_k: int = 5, alpha: float = 0.5) -> dict:
     hits = retrieve(question, top_k, alpha)
     if not hits:
         return {"answer": "No relevant documents found.", "citations": [], "unsupported_markers": [],
                 "verified": False, "sources": []}
-    context = "\n\n".join(f"[{i}] (source: {h['source']})\n{h['text']}" for i, h in enumerate(hits, 1))
+    context = "\n\n".join(f"{_source_header(i, h)}\n{h['text']}" for i, h in enumerate(hits, 1))
     resp = openai_client().chat.completions.create(
         model=LLM_MODEL, temperature=0,
         response_format={"type": "json_schema", "json_schema": {"name": "cited_answer", "strict": True, "schema": SCHEMA}},
@@ -482,6 +522,9 @@ def answer(question: str, top_k: int = 5, alpha: float = 0.5) -> dict:
     )
     out = json.loads(resp.choices[0].message.content)
     result = verify_citations(out["answer"], out["citations"], [h["text"] for h in hits])
-    result["sources"] = [{"n": i, "id": h["id"], "source": h["source"], "score": h["score"], "text": h["text"]}
-                         for i, h in enumerate(hits, 1)]
+    result["citations"] = [_enrich_citation(c, hits) for c in result["citations"]]
+    result["sources"] = [{
+        "n": i, "id": h["id"], "source": h["source"], "score": h["score"], "text": h["text"],
+        **_page_fields(h),
+    } for i, h in enumerate(hits, 1)]
     return result

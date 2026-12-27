@@ -205,7 +205,7 @@ def _pick_quote(text: str) -> str:
 
 
 def _source_one(user_content: str) -> str:
-    # answer() builds: "Sources:\n[1] (source: ...)\n{text}\n\n[2] ..."
+    # answer() builds: "Sources:\n[1] (source: ..., p. N, Chapter ...)\n{text}\n\n[2] ..."
     body = user_content.split("Sources:\n", 1)[-1]
     body = body.rsplit("\n\nQuestion:", 1)[0]
     matches = list(_SOURCE_HEAD.finditer(body))
