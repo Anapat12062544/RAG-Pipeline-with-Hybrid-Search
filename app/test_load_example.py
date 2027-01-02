@@ -1,6 +1,7 @@
 """Offline tests for loading the Moby-Dick example into the in-memory index."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -14,11 +15,18 @@ from fastapi.testclient import TestClient
 import main
 import rag
 from memory_backend import memory_index
-from scripts.load_example import DOC_ID, load_example
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "moby_dick" / "pg2701_excerpt.txt"
 README = ROOT / "README.md"
+SCRIPT = ROOT / "scripts" / "load_example.py"
+
+_SPEC = importlib.util.spec_from_file_location("load_example", SCRIPT)
+assert _SPEC and _SPEC.loader
+load_example_mod = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(load_example_mod)
+DOC_ID = load_example_mod.DOC_ID
+load_example = load_example_mod.load_example
 
 CITATION_FIELDS = ("source_id", "document", "page_start", "page_end", "chapter", "quote", "score", "verified")
 SOURCE_FIELDS = ("n", "id", "source", "score", "text", "page_start", "page_end", "chapter")
