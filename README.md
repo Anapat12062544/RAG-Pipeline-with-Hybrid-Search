@@ -133,18 +133,50 @@ Example response:
 PYTHONPATH=app pytest app/
 ```
 
-No API keys needed. The tests cover English and Thai chunking (limits respected, no broken characters), the bilingual tokenizer, ASCII-safe ids for Thai filenames, citation verification (real, fabricated, missing, out-of-range, trivial, Thai, and mixed Thai-English), deleting one document's chunks from the index, the offline Moby-Dick PDF builder, PDF ingest with page and chapter metadata, and `/query` citations that carry page, chapter, quote, and score from stored chunk metadata.
+No API keys needed. The tests cover English and Thai chunking (limits respected, no broken characters), the bilingual tokenizer, ASCII-safe ids for Thai filenames, citation verification (real, fabricated, missing, out-of-range, trivial, Thai, and mixed Thai-English), deleting one document's chunks from the index, the offline Moby-Dick PDF builder, PDF ingest with page and chapter metadata, `/query` citations that carry page, chapter, quote, and score from stored chunk metadata, and loading the Moby-Dick example under document id `moby-dick`.
 
-### Moby-Dick example corpus
+### Example: Moby-Dick
 
-Project Gutenberg ebook #2701 (*Moby-Dick*, public domain) is the example corpus for later page citations. `scripts/build_moby_dick.py` builds a paginated PDF with fixed layout so page numbers stay reproducible:
+Project Gutenberg ebook #2701 (*Moby-Dick*, public domain) is the example corpus. `scripts/build_moby_dick.py` builds a paginated PDF with fixed layout so page numbers stay reproducible. `python -m scripts.load_example` builds or reuses that PDF and page map, then ingests the book through the same PDF page loader and page/chapter metadata path as `/ingest/file`, under the stable document id `moby-dick`.
 
 ```bash
 python scripts/build_moby_dick.py
-python scripts/build_moby_dick.py --input tests/fixtures/moby_dick/pg2701_excerpt.txt
+python -m scripts.load_example
 ```
 
-The first command downloads the UTF-8 Gutenberg text; `--input` reads a local copy and needs no network. The script strips the Gutenberg header, footer, and license, starts at ETYMOLOGY, prints a 1-based page number on each page, and writes `out/moby_dick.pdf` plus `out/moby_dick_pages.json` (per-page text and chapter starts). Those outputs are generated, not committed.
+`load_example` writes to the same backend as the API (Pinecone by default). If `out/moby_dick.pdf` and `out/moby_dick_pages.json` are missing, it builds them first (download unless `--input` is set). Offline fixture run, no network:
+
+```bash
+python scripts/build_moby_dick.py --input tests/fixtures/moby_dick/pg2701_excerpt.txt
+RAG_BACKEND=memory python -m scripts.load_example --input tests/fixtures/moby_dick/pg2701_excerpt.txt
+```
+
+The builder strips the Gutenberg header, footer, and license, starts at ETYMOLOGY, prints a 1-based page number on each page, and writes `out/moby_dick.pdf` plus `out/moby_dick_pages.json`. Those outputs are generated, not committed. Page numbers in answers refer to this generated paginated PDF, not to a printed edition.
+
+Start the API, load the example, then ask:
+
+```bash
+curl -X POST localhost:8000/query -H 'content-type: application/json' -H "X-API-Key: $API_KEY" \
+  -d '{"question":"How does Moby-Dick open? What does the narrator say at the start?"}'
+
+curl -X POST localhost:8000/query -H 'content-type: application/json' -H "X-API-Key: $API_KEY" \
+  -d '{"question":"Who is Captain Ahab?"}'
+
+curl -X POST localhost:8000/query -H 'content-type: application/json' -H "X-API-Key: $API_KEY" \
+  -d '{"question":"What is the Pequod?"}'
+```
+
+Example `/query` response for the opening line (citation fields match the live schema: `source_id`, `document`, `page_start`, `page_end`, `chapter`, `quote`, `score`, `verified`):
+
+```json
+{
+  "answer": "The narrator opens by introducing himself: \"Call me Ishmael.\" [1]",
+  "citations": [{"source_id": 1, "document": "moby-dick", "page_start": 12, "page_end": 12, "chapter": "CHAPTER 1. Loomings.", "quote": "Call me Ishmael.", "score": 0.94, "verified": true}],
+  "unsupported_markers": [],
+  "verified": true,
+  "sources": [{"n": 1, "id": "moby-dick#3", "source": "moby-dick", "score": 0.94, "text": "CHAPTER 1. Loomings. Call me Ishmael. Some years ago...", "page_start": 12, "page_end": 12, "chapter": "CHAPTER 1. Loomings."}]
+}
+```
 
 ### Project layout
 
@@ -157,7 +189,9 @@ app/
   test_moby_dick.py  offline Moby-Dick PDF builder tests
   test_pdf.py        offline PDF ingest, page and chapter metadata tests
   test_query_citations.py  offline /query citation page, chapter, quote, and score tests
+  test_load_example.py     offline Moby-Dick example load and README citation schema tests
 scripts/build_moby_dick.py  paginated Moby-Dick PDF + page/chapter map
+scripts/load_example.py     build or read the example PDF and ingest it as moby-dick
 tests/fixtures/moby_dick/   small public-domain Gutenberg excerpt for offline tests
 hooks/pre-commit  credential scanner (enable: git config core.hooksPath hooks)
 Dockerfile
@@ -237,6 +271,46 @@ docker run --env-file .env -p 8000:8000 rag-hybrid
 - Deploy ด้วย Docker image ส่ง secret ผ่าน `--env-file` หรือ secret store ของแพลตฟอร์ม ห้ามฝัง key ไว้ใน image
 - Branch: push ตรงเข้า `main`
 - Commit ใช้รูปแบบ Conventional Commits หลัง clone ให้รัน `git config core.hooksPath hooks` เพื่อเปิดการสแกน credential ก่อน commit
+
+### ตัวอย่าง: Moby-Dick
+
+คลังตัวอย่างคืออีบุ๊ก Project Gutenberg หมายเลข 2701 (*Moby-Dick*, สาธารณสมบัติ) คำสั่ง `python -m scripts.load_example` จะสร้างหรืออ่าน PDF แบบแบ่งหน้ากับไฟล์แผนที่หน้า แล้ว ingest ด้วยตัวโหลด PDF และ metadata หน้า/บทชุดเดียวกับ `/ingest/file` โดยใช้รหัสเอกสารคงที่ `moby-dick`
+
+```bash
+python scripts/build_moby_dick.py
+python -m scripts.load_example
+```
+
+รันแบบออฟไลน์ด้วยข้อความตัวอย่าง (ไม่ใช้เครือข่าย):
+
+```bash
+RAG_BACKEND=memory python -m scripts.load_example --input tests/fixtures/moby_dick/pg2701_excerpt.txt
+```
+
+เลขหน้าในคำตอบอ้างอิง PDF ที่สคริปต์สร้างขึ้น ไม่ใช่ฉบับพิมพ์ ตัวอย่างคำถาม:
+
+```bash
+curl -X POST localhost:8000/query -H 'content-type: application/json' -H "X-API-Key: $API_KEY" \
+  -d '{"question":"How does Moby-Dick open? What does the narrator say at the start?"}'
+
+curl -X POST localhost:8000/query -H 'content-type: application/json' -H "X-API-Key: $API_KEY" \
+  -d '{"question":"Who is Captain Ahab?"}'
+
+curl -X POST localhost:8000/query -H 'content-type: application/json' -H "X-API-Key: $API_KEY" \
+  -d '{"question":"What is the Pequod?"}'
+```
+
+ตัวอย่างคำตอบจาก `/query` ใช้ฟิลด์ชุดเดียวกับ API จริง (`source_id`, `document`, `page_start`, `page_end`, `chapter`, `quote`, `score`, `verified`):
+
+```json
+{
+  "answer": "The narrator opens by introducing himself: \"Call me Ishmael.\" [1]",
+  "citations": [{"source_id": 1, "document": "moby-dick", "page_start": 12, "page_end": 12, "chapter": "CHAPTER 1. Loomings.", "quote": "Call me Ishmael.", "score": 0.94, "verified": true}],
+  "unsupported_markers": [],
+  "verified": true,
+  "sources": [{"n": 1, "id": "moby-dick#3", "source": "moby-dick", "score": 0.94, "text": "CHAPTER 1. Loomings. Call me Ishmael. Some years ago...", "page_start": 12, "page_end": 12, "chapter": "CHAPTER 1. Loomings."}]
+}
+```
 
 ### ข้อจำกัด
 

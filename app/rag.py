@@ -356,6 +356,21 @@ def _vector_metadata(doc_id: str, source: str, chunk_no: int, rec: dict) -> dict
     return meta
 
 
+def ingest_pdf(
+    doc_id: str,
+    data: bytes,
+    source: str,
+    *,
+    page_map: dict | None = None,
+) -> int:
+    """Extract PDF pages and ingest them with optional page-map chapter metadata.
+
+    Uses the same PDF page loader and ingest path as POST /ingest/file.
+    """
+    pages = load_pdf_pages(data)
+    return ingest(doc_id, "", source, pages=pages, page_map=page_map)
+
+
 def ingest(
     doc_id: str,
     text: str,
